@@ -1,4 +1,4 @@
-pipecat-ai[google,deepgram,cartesia,tavus,daily,silero,webrtc,runner]==1.0.0
+pipecat-ai[deepgram,tavus,cerebras,silero,webrtc,runner]==1.0.0
 python-dotenv==1.2.2
 loguru==0.7.3
 aiohttp==3.13.2

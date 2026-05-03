@@ -1,14 +1,3 @@
-"""
-Pipecat 1.0 voice bot with Tavus avatar.
-
-Architecture:
-    mic → STT (Deepgram) → LLM (Gemini) → TTS (Cartesia) → Tavus → speakers + face
-
-You see a humanoid Tavus avatar that lip-syncs with the bot's responses.
-Open http://localhost:7860/client in your browser, click "Connect", and talk
-to the bot. The avatar greets you first, then waits for your reply.
-"""
-
 import os
 
 import aiohttp
@@ -16,6 +5,7 @@ from dotenv import load_dotenv
 from loguru import logger
 
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -26,9 +16,9 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
-from pipecat.services.cartesia.tts import CartesiaTTSService
-from pipecat.services.deepgram.stt import DeepgramSTTService
-from pipecat.services.google.llm import GoogleLLMService
+from pipecat.services.cerebras.llm import CerebrasLLMService
+from pipecat.services.deepgram.stt import DeepgramSTTService, LiveOptions
+from pipecat.services.deepgram.tts import DeepgramTTSService
 from pipecat.services.tavus.video import TavusVideoService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 
@@ -36,9 +26,10 @@ load_dotenv()
 
 
 SYSTEM_INSTRUCTION = (
-    "You are a friendly, concise voice assistant with a humanoid avatar face. "
-    "Your output will be spoken aloud, so respond in short, natural sentences. "
-    "Do not use markdown, lists, or special characters."
+    "You are a friendly voice assistant with a humanoid avatar. "
+    "Always respond in 1-2 short sentences. Never longer. "
+    "No markdown, no lists, no special characters. "
+    "Be concise even when explaining complex topics."
 )
 
 # The bot's opening line — sent as a fake user prompt to trigger the greeting
@@ -48,23 +39,27 @@ GREETING_PROMPT = (
 
 
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
-    logger.info("Starting Tavus + Gemini bot")
+    logger.info("Starting Tavus + Cerebras bot")
 
     async with aiohttp.ClientSession() as session:
-        stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
-
-        llm = GoogleLLMService(
-            api_key=os.getenv("GOOGLE_API_KEY"),
-            model="gemini-2.5-flash-lite",
-            system_instruction=SYSTEM_INSTRUCTION,
+        stt = DeepgramSTTService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            live_options=LiveOptions(
+                model="nova-3",
+                smart_format=True,
+                interim_results=False,
+                endpointing=200,
+            ),
         )
 
-        tts = CartesiaTTSService(
-            api_key=os.getenv("CARTESIA_API_KEY"),
-            voice_id=os.getenv(
-                "CARTESIA_VOICE_ID",
-                "71a7ad14-091c-4e8e-a314-022ece01c121",
-            ),
+        llm = CerebrasLLMService(
+            api_key=os.getenv("CEREBRAS_API_KEY"),
+            model="llama3.1-8b",
+        )
+
+        tts = DeepgramTTSService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            voice="aura-2-thalia-en",
         )
 
         tavus = TavusVideoService(
@@ -73,7 +68,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
             session=session,
         )
 
-        context = LLMContext()
+        context = LLMContext(messages=[{"role": "system", "content": SYSTEM_INSTRUCTION}])
         context_aggregator = LLMContextAggregatorPair(context)
 
         pipeline = Pipeline(
@@ -123,7 +118,7 @@ transport_params = {
         video_out_width=1024,
         video_out_height=768,
         video_out_is_live=True,
-        vad_analyzer=SileroVADAnalyzer(),
+        vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.3)),
     ),
 }
 
